@@ -14,7 +14,7 @@ KO = os.path.join(os.path.dirname(ROOT), 'kotor2-kr-patch', 'data', 'kotor2_ko.t
 FONT = r'C:\Windows\Fonts\NotoSansKR-VF.ttf'
 OUT = os.path.join(ROOT, 'work', 'build', 'romfs', 'override')
 WREC = {}; CAPU = {}
-NHAN = 11172; BASE = 256; PAD = 2; KSCALE = 1.0; KDROP = 0.0; CHV = 44
+NHAN = 11172; BASE = 256; PAD = 2; KSCALE = 1.0; KDROP = 0.0; CHV = 999
 # 12-20 실기: 실제로 쓰이는 원본 그림 = 업데이트판 override/textures/ 의 tga(0x10~0x1F 칸에 스위치 단추 그림 A·B·X·Y·R·L·방향·−·+·ZL·ZR·스틱)
 #  ← 예전엔 단추 그림 없는 override/d2xfnt tga·묶음 dialogfont TPC 를 바탕으로 써서 <whbutton>·<plbutton> 등이 빈칸·⊠
 SRC = r'E:\kotor2ns\upd\romfs\override'
@@ -96,10 +96,11 @@ def build(name, chars, tga, txiname, color):
     #  → 큰 글씨 한글 폭 ≥ 자막 글꼴 한글 폭 × (영문 대문자 폭 비율) — 영문은 원래 그렇게 되어 있어 안 잘림
     capu = float(np.mean([(L[ord(c)][0] - U[ord(c)][0]) * tw0 * 100 for c in 'AEHNO'])); CAPU[name] = capu
     minw = {}
+    # 12-20 실기 정정: 데이터 패드는 줄 나누기 = 작은 글씨(fnt_d16x16), 그리기 = 큰 글씨 → 큰 글씨 한글 폭 ≤ 작은 글씨 한글 폭(상한)
+    #  (영어도 이 상자에서 «SECURE HO» 처럼 조금 잘림 = 원래 동작) · 넓히기(minw)는 거꾸로 짚은 것이라 끔
+    maxw = {}
     if name == 'd2xfont16x16b' and WREC.get('d2xfnt_d16x16b'):
-        R = capu / CAPU['d2xfnt_d16x16b']
-        minw = {c: math.ceil(u * R * 1.02) * UNIT for c, u in WREC['d2xfnt_d16x16b'].items()}
-        cw = max(cw, max(minw.values()))
+        maxw = {c: u * UNIT for c, u in WREC['d2xfnt_d16x16b'].items()}
     def mkslots(H):
         sl = []
         for y in range(0, H - chv + 1, chv):
@@ -107,7 +108,10 @@ def build(name, chars, tga, txiname, color):
             for x in range(x0, W - cw + 1, cw): sl.append((x, y))
         return sl
     slots = mkslots(H)
-    while len(slots) < len(chars) + 80 and chv > 24: chv -= 2; slots = mkslots(H)   # 자리 모자라면 그림 칸을 세로로 더 누름
+    # 12-20 실기: 줄 높이 = 글자 칸 «비율» 높이(정사각 그림 가정) → 그림은 정사각 2048² · 한글 칸 높이 = 원본 칸 높이 그대로
+    #  자리가 모자라면 칸 폭을 줄이고 한글을 가로로 눌러 그림(큰 글씨)
+    while len(slots) < len(chars) + 3 * (W // cw) + 4 and cw > 20: cw -= 1; slots = mkslots(H)
+    HMAX = cw - 2 * PAD                                 # 이 폭보다 넓은 한글 잉크는 가로로 눌러 넣음
     assert len(chars) <= len(slots), ('글꼴 자리 모자람', name, len(chars), len(slots))
     img = Image.new('RGBA', (W, H), (255, 255, 255, 0)); img.paste(src, (0, 0))
     uv = {}
@@ -117,6 +121,10 @@ def build(name, chars, tga, txiname, color):
         bb = d.textbbox((0, 0), c, font=f4); gx = (cw * 4 - (bb[2] - bb[0])) // 2 - bb[0]
         d.text((gx, shift), c, font=f4, fill=255)
         a = g.resize((cw, chv), Image.LANCZOS)          # 세로만 ch→chv 로 누름
+        an = np.asarray(a); cx = np.nonzero(an.max(0) > 8)[0]
+        if len(cx) and int(cx[-1]) - int(cx[0]) + 1 > HMAX:   # 칸에 안 들어가는 폭은 가로로 눌러 가운데
+            piece = a.crop((int(cx[0]), 0, int(cx[-1]) + 1, chv)).resize((HMAX, chv), Image.LANCZOS)
+            a = Image.new('L', (cw, chv), 0); a.paste(piece, (PAD, 0))
         if minw.get(c):                                  # 큰 글씨: 넓힌 폭만큼 한글을 가로로 늘려 채움(최대 1.4배, 큰 글씨 영문도 넓은 글꼴)
             an = np.asarray(a); cx = np.nonzero(an.max(0) > 8)[0]
             if len(cx):
@@ -130,10 +138,10 @@ def build(name, chars, tga, txiname, color):
         # 12-20 실기: 엔진 줄바꿈은 글자 폭 = 좌표 폭 × texturewidth × 100 을 정수로 버림(fcvtzs) → 한글 폭이 정수가 아니면 줄이 덜 잡혀 상자 밖으로 잘림
         #  → 칸 폭(텍셀)을 UNIT 배수로(원본 영문은 처음부터 정수 폭) · 잉크 가운데
         if len(ax):
-            iw = int(ax[-1]) - int(ax[0]) + 1; tw_ = -(-(iw + 2) // UNIT) * UNIT
-            if tw_ > cw: tw_ = -(-iw // UNIT) * UNIT
-            if minw: tw_ = max(tw_, minw.get(c, 0))
-            x0 = int(ax[0]) - (tw_ - iw) // 2; x0 = max(0, min(x0, cw - tw_)); x1 = x0 + tw_
+            iw = int(ax[-1]) - int(ax[0]) + 1; tw_ = -(-(iw + 3) // UNIT) * UNIT
+            if tw_ > cw + 2 * PAD - 1: tw_ = -(-iw // UNIT) * UNIT     # 이웃 칸의 빈 여백(PAD)까지는 좌표를 넓혀도 됨
+            if maxw.get(c) and tw_ > maxw[c] and maxw[c] >= iw: tw_ = maxw[c]
+            x0 = int(ax[0]) - (tw_ - iw) // 2; x0 = max(-PAD + 1, min(x0, cw + PAD - 1 - tw_)); x1 = x0 + tw_
         else: x0, x1 = 0, cw
         uv[c] = ((x + x0) / W, 1 - y / H, (x + x1 + 0.25) / W, 1 - (y + chv) / H)   # +0.25텍셀: 실수 오차로 k.9999→k−1 버림 방지
         WREC[name][c] = (x1 - x0) // UNIT
