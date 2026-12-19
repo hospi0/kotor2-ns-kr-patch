@@ -18,6 +18,19 @@ XTLK = os.path.join(K2, 'work', 'disc', 'dialog.tlk'); KO = os.path.join(K2, 'da
 EXTRA = os.path.join(ROOT, 'data', 'ns_ko_extra.tsv')
 OUT = os.path.join(ROOT, 'work', 'build')
 SITE_A = 0x1CFF7C; SITE_B = 0x1CFBA0; CAVE = 0x5F0AB0
+# 12-20 훅 C: 줄 나누기 함수 0x1d68e0 — 글자 폭 합(w27)과 비교할 한계 w21 = sxth(w20)
+#  실기 측정: 한계 = GUI 폭×1.45, 화면 잘림 = GUI 폭×1.41(데이터 패드 326·310 두 판, 영어도 «SECURE HO» 잘림) → 한계를 약 3.9% 줄임(양수일 때만)
+SITE_C = 0x1D6A4C
+USE_HOOK_C = True    # 12-20 08:04 실기: 훅 빼도 선택지 이상 같음(원인 = 답 상자 3줄) → 다시 켬(끄면 «없고...» 끝 잘림)
+HOOK_C = """
+ sxth w21, w20
+ cmp w21, #0
+ b.le c_skip
+ add w16, w21, w21, lsl #2
+ sub w21, w21, w16, asr #7
+c_skip:
+ b {c_back}
+"""
 # 받침 있는 영문 끝 글자(소리 기준): b c d g j k l m n p q t — 엑박은 l·m·n 만이었음(«Harik는»이 됨)
 LETTER_BAT = 'bcdgjklmnpqt'
 LMASK = sum(1 << (ord(c) - 97) for c in LETTER_BAT)
@@ -101,12 +114,16 @@ def build_ips():
     code_a += asm(' sub sp, sp, #0x60\n b %d' % (SITE_A + 4), a_orig)
     code_b = asm(hb(), b); assert len(code_b) == nb
     tab = b''.join(struct.pack('<H', ord(c)) for c in JTAB)
+    assert img[SITE_C:SITE_C + 4] == asm(' sxth w21, w20', SITE_C), '훅 C 자리가 sxth w21,w20 아님'
     cave = code_a + code_b + b'\0' * (table - b - nb) + tab
+    cave += b'\0' * (-len(cave) % 4); c = CAVE + len(cave)
+    code_c = asm(HOOK_C.format(c_back=SITE_C + 4), c); cave += code_c
     assert CAVE + len(cave) <= 0x5F1000
-    patches = [(SITE_A, asm(' b %d' % a, SITE_A)), (SITE_B, asm(' b %d' % b, SITE_B)), (CAVE, cave)]
+    patches = [(SITE_A, asm(' b %d' % a, SITE_A)), (SITE_B, asm(' b %d' % b, SITE_B))] + ([(SITE_C, asm(' b %d' % c, SITE_C))] if USE_HOOK_C else []) + [(CAVE, cave)]
     new = bytearray(img)
     for o, p in patches: new[o:o + len(p)] = p
-    branch_check(bytes(new), CAVE, len(cave) - len(tab), SITE_A, SITE_B)
+    branch_check(bytes(new), CAVE, table - CAVE, SITE_A, SITE_B)
+    branch_check(bytes(new), c, len(code_c), SITE_C)
     sim(bytes(new))
     ips = b'PATCH' + b''.join(struct.pack('>I', o + 0x100)[1:] + struct.pack('>H', len(p)) + p for o, p in patches) + b'EOF'
     p = os.path.join(OUT, 'exefs_ips'); os.makedirs(p, exist_ok=True)
@@ -155,6 +172,14 @@ def sim(img):
     for ch in ('A', '한', '\uE004', '\uDFFF'):
         mu = mu0(); mu.mem_write(0x10000000, struct.pack('<II', ord('k'), ord(ch))); mu.reg_write(UC_ARM64_REG_X27, 0x10000004)
         mu.emu_start(SITE_B, SITE_B + 4, count=60); ok += chr(mu.reg_read(UC_ARM64_REG_W0)) == ch and mu.reg_read(UC_ARM64_REG_PC) == SITE_B + 4; n += 1
+    # 훅 C: 한계 w20 → w21 (양수만 −(5w)>>7)
+    from unicorn.arm64_const import UC_ARM64_REG_W20, UC_ARM64_REG_W21
+    for w20, want in (() if not USE_HOOK_C else ((473, 473 - (473 * 5 >> 7)), (326, 326 - (326 * 5 >> 7)), (0, 0), (0xFFFF, -1), (1, 1), (100, 97))):
+        mu = mu0(); mu.reg_write(UC_ARM64_REG_W20, w20); mu.reg_write(UC_ARM64_REG_W21, 0x55)
+        mu.emu_start(SITE_C, SITE_C + 4, count=10)
+        got = mu.reg_read(UC_ARM64_REG_W21); got = got - (1 << 32) if got >= 1 << 31 else got
+        good = got == want and mu.reg_read(UC_ARM64_REG_PC) == SITE_C + 4; ok += good; n += 1
+        if not good: print('  X 훅 C', w20, got, '기대', want)
     print('흉내', ok, '/', n); assert ok == n, '훅 흉내 실패'
 
 

@@ -11,7 +11,7 @@ pairs.append((os.path.join(B, 'romfs', 'Localized', 'English', 'dialog.tlk'), os
 for sub in ('', 'textures'):
     d = os.path.join(B, 'romfs', 'override', sub)
     for f in os.listdir(d):
-        if f.endswith(('.tpc', '.txi')): pairs.append((os.path.join(d, f), os.path.join(M, 'romfs', 'override', sub, f)))
+        if f.endswith(('.tpc', '.txi', '.GUI')): pairs.append((os.path.join(d, f), os.path.join(M, 'romfs', 'override', sub, f)))
 h = lambda p: hashlib.md5(open(p, 'rb').read()).hexdigest()
 bad = []
 for s, t in pairs:
