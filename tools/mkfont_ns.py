@@ -5,7 +5,7 @@ r"""스위치판 한글 글꼴(12-20) — override 의 2배 글꼴(d2xfnt_d16x16
     256 + (글자 − 0xAC00) 번 = 그 음절 좌표 (안 쓰는 음절 = 공백 0x20 좌표) — 훅(0x22209c)이 넓은 문자 U+AC00~D7A3 를 이 번호로 보냄
   · 글자 모음 = 엑박 최종 번역(kotor2-kr-patch/data/kotor2_ko.tsv) 의 한글 음절
   python tools/mkfont_ns.py → work/build/romfs/override/<이름>.tga·.txi · work/preview/ns_font_<이름>.png"""
-import os, re, struct, sys
+import math, os, re, struct, sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
@@ -13,9 +13,13 @@ SRC = r'E:\kotor2ns\romfs\override'
 KO = os.path.join(os.path.dirname(ROOT), 'kotor2-kr-patch', 'data', 'kotor2_ko.tsv')
 FONT = r'C:\Windows\Fonts\NotoSansKR-VF.ttf'
 OUT = os.path.join(ROOT, 'work', 'build', 'romfs', 'override')
-NHAN = 11172; BASE = 256; PAD = 2; KSCALE = 1.12; KDROP = 0.04; CHV = 44
-FONTS = [('d2xfnt_d16x16b', 'd2xfnt_d16x16b', 'd2xfnt_d16x16b', (255, 255, 255)),
-         ('d2xfont16x16b', 'tpc:dialogfont16x16b', 'd2xfont16x16b', (255, 255, 255))]
+WREC = {}; CAPU = {}
+NHAN = 11172; BASE = 256; PAD = 2; KSCALE = 1.0; KDROP = 0.0; CHV = 44
+# 12-20 실기: 실제로 쓰이는 원본 그림 = 업데이트판 override/textures/ 의 tga(0x10~0x1F 칸에 스위치 단추 그림 A·B·X·Y·R·L·방향·−·+·ZL·ZR·스틱)
+#  ← 예전엔 단추 그림 없는 override/d2xfnt tga·묶음 dialogfont TPC 를 바탕으로 써서 <whbutton>·<plbutton> 등이 빈칸·⊠
+SRC = r'E:\kotor2ns\upd\romfs\override'
+FONTS = [('d2xfnt_d16x16b', r'textures\d2xfnt_d16x16b', 'd2xfnt_d16x16b', (255, 255, 255)),
+         ('d2xfont16x16b', r'textures\d2xfont16x16b', 'd2xfont16x16b', (255, 255, 255))]
 # 12-20 실기: 실행 파일이 dialogfont16x16b→d2xfont16x16b · fnt_d16x16b→d2xfnt_d16x16b 로 바꿔 부르는데(0x2277e0)
 #  TXI 는 새 이름, 텍스처는 «원래 이름»으로 읽음 · ★원래 이름 TGA 도 안 먹음(2차 실기 같은 조각) → 묶음(swpc_tex_gui.erf) 의 TPC 가 먼저
 #  → override 에 원래 이름 TPC(무압축 RGBA, 아래 줄부터 + 끝에 TXI) · 메뉴 글꼴 바탕 = 스위치 TPC(스위치 단추 아이콘)
@@ -86,7 +90,16 @@ def build(name, chars, tga, txiname, color):
     rb = f4.getbbox('한'); shift = (base + 1) * 4 + round(KDROP * tgt * 4) - rb[3]   # '한' 바닥을 기준선(+조금)에
     cw = int(max(f4.getbbox(c)[2] - f4.getbbox(c)[0] for c in chars) / 4) + 2 * PAD
     W = sw * 2; H = W
+    WREC.setdefault(name, {})
     tw0 = float([w for w in head if w[0] == 'texturewidth'][0][1]); UNIT = round(W / (tw0 * 2 * 100)); assert abs(W / (tw0 * 2 * 100) - UNIT) < 1e-6 and UNIT >= 1, ('단위 폭', W, tw0)
+    # 12-20 실기(데이터 패드 상자): 줄 나누기는 큰 글씨(dialogfont)로, 그리기는 자막 글꼴(fnt_d16x16)로 하는 곳이 있음
+    #  → 큰 글씨 한글 폭 ≥ 자막 글꼴 한글 폭 × (영문 대문자 폭 비율) — 영문은 원래 그렇게 되어 있어 안 잘림
+    capu = float(np.mean([(L[ord(c)][0] - U[ord(c)][0]) * tw0 * 100 for c in 'AEHNO'])); CAPU[name] = capu
+    minw = {}
+    if name == 'd2xfont16x16b' and WREC.get('d2xfnt_d16x16b'):
+        R = capu / CAPU['d2xfnt_d16x16b']
+        minw = {c: math.ceil(u * R * 1.02) * UNIT for c, u in WREC['d2xfnt_d16x16b'].items()}
+        cw = max(cw, max(minw.values()))
     def mkslots(H):
         sl = []
         for y in range(0, H - chv + 1, chv):
@@ -94,6 +107,7 @@ def build(name, chars, tga, txiname, color):
             for x in range(x0, W - cw + 1, cw): sl.append((x, y))
         return sl
     slots = mkslots(H)
+    while len(slots) < len(chars) + 80 and chv > 24: chv -= 2; slots = mkslots(H)   # 자리 모자라면 그림 칸을 세로로 더 누름
     assert len(chars) <= len(slots), ('글꼴 자리 모자람', name, len(chars), len(slots))
     img = Image.new('RGBA', (W, H), (255, 255, 255, 0)); img.paste(src, (0, 0))
     uv = {}
@@ -103,6 +117,13 @@ def build(name, chars, tga, txiname, color):
         bb = d.textbbox((0, 0), c, font=f4); gx = (cw * 4 - (bb[2] - bb[0])) // 2 - bb[0]
         d.text((gx, shift), c, font=f4, fill=255)
         a = g.resize((cw, chv), Image.LANCZOS)          # 세로만 ch→chv 로 누름
+        if minw.get(c):                                  # 큰 글씨: 넓힌 폭만큼 한글을 가로로 늘려 채움(최대 1.4배, 큰 글씨 영문도 넓은 글꼴)
+            an = np.asarray(a); cx = np.nonzero(an.max(0) > 8)[0]
+            if len(cx):
+                iw0 = int(cx[-1]) - int(cx[0]) + 1; tw1 = min(int(iw0 * 1.4), minw[c] - 2 * PAD)
+                if tw1 > iw0:
+                    piece = a.crop((int(cx[0]), 0, int(cx[-1]) + 1, chv)).resize((tw1, chv), Image.LANCZOS)
+                    a = Image.new('L', (cw, chv), 0); a.paste(piece, ((cw - tw1) // 2, 0))
         img.paste(Image.merge('RGBA', tuple(Image.new('L', (cw, chv), v) for v in color) + (a,)), (x, y))
         # 12-20 실기: 가로는 잉크 폭 + 좌우 PADpx(칸 폭만큼 넘어가 글자 사이가 넓었음) · 세로는 칸 그대로
         ax = np.nonzero(np.asarray(a).max(0) > 8)[0]
@@ -111,9 +132,11 @@ def build(name, chars, tga, txiname, color):
         if len(ax):
             iw = int(ax[-1]) - int(ax[0]) + 1; tw_ = -(-(iw + 2) // UNIT) * UNIT
             if tw_ > cw: tw_ = -(-iw // UNIT) * UNIT
+            if minw: tw_ = max(tw_, minw.get(c, 0))
             x0 = int(ax[0]) - (tw_ - iw) // 2; x0 = max(0, min(x0, cw - tw_)); x1 = x0 + tw_
         else: x0, x1 = 0, cw
         uv[c] = ((x + x0) / W, 1 - y / H, (x + x1 + 0.25) / W, 1 - (y + chv) / H)   # +0.25텍셀: 실수 오차로 k.9999→k−1 버림 방지
+        WREC[name][c] = (x1 - x0) // UNIT
     # TXI
     tu = lambda u, v: (u * sw / W, 1 - (1 - v) * sh / H)     # 원본 1024² 를 왼쪽 위에 그대로
     newU = [tu(u, v) for u, v in U]; newL = [tu(u, v) for u, v in L]

@@ -221,7 +221,8 @@ def build_tlk():
             elif i in ko and i < len(X) and X[i][2] == s: t = ko[i]; cnt['엑박'] += 1
             elif s.strip() in byen: t = byen[s.strip()]; cnt['퍼뜨림'] += 1
         if t is not None:
-            t = josa(btn_text(unesc(t))); cnt['토큰 뒤 조사 표식'] += len(re.findall('[\ue000-\ue003]', t))
+            # 12-20: <plbutton>·<mibutton> 단추 그림은 글꼴 0x1A·0x1B 칸에 있음 — 글자로 바꾸지 않음(btn_text 안 씀)
+            t = josa(unesc(t)); cnt['토큰 뒤 조사 표식'] += len(re.findall('[\ue000-\ue003]', t))
             s = t.encode('utf-8')
         struct.pack_into('<II', ents, 40 * i + 28, len(pool), len(s)); pool += s
     out = b[:20] + bytes(ents) + bytes(pool)
