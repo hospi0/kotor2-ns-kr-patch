@@ -13,7 +13,9 @@ OUT = os.path.join(ROOT, 'work', 'build', 'romfs', 'override')
 #  ✗07:54 실기: PROTOITEM 은 꺾임·잘림 둘 다 무관(둘 다 LB_MESSAGE 폭) → 데이터로는 못 가름, 원래대로(코드 훅으로)
 # 12-20 08:04 실기: 답 목록 LB_REPLIES 높이 57(19×3줄) → 두 줄 선택지가 있으면 줄 단위로 밀려 선택 엉킴(훅 C 무관 확인)
 #  → 5줄(95) · 스크롤바 같이 · 패널 66→101(378+101=479, 화면 480 안쪽)
-EDITS = {'dialog_x.GUI': {('LB_REPLIES', 'HEIGHT'): (57, 95), ('SCROLLBAR', 'HEIGHT'): (57, 95), ('TGuiPanel', 'HEIGHT'): (66, 101)}}
+EDITS = {'dialog_x.GUI': {('LB_REPLIES', 'HEIGHT'): (57, 95), ('SCROLLBAR', 'HEIGHT'): (57, 95), ('TGuiPanel', 'HEIGHT'): (66, 101)},
+# 12-21 하스피 제보 «A 버튼과 글자 사이가 너무 넓다»: 카메라 화면 LBL_RETURN(74~570) 오른쪽 정렬(20) → 왼쪽(17)·단추(83~105) 바로 옆 108(INNEROFFSET 8) — 엑박 2편 12차와 같음
+         'computercam_x.GUI': {('LBL_RETURN', 'LEFT'): (74, 108), ('LBL_RETURN', 'WIDTH'): (496, 462), ('LBL_RETURN', 'ALIGNMENT'): (20, 17)}}
 
 
 def patch(d, edits):
@@ -35,7 +37,7 @@ def patch(d, edits):
         for fi in fl:
             t, l, v = get(fi)
             if t == 14:
-                if labels[l] == 'EXTENT':
+                if labels[l] in ('EXTENT', 'TEXT'):                 # 12-21: TEXT 안 ALIGNMENT 도
                     for fj in fields(v):
                         t2, l2, v2 = get(fj)
                         key = (mytag, labels[l2])
